@@ -38,7 +38,9 @@ PumpControl pump(PLANTS[0].start, PLANTS[0].stop,
                  PUMP_MAX_SECONDS * 1000UL, PUMP_REST_SECONDS * 1000UL);
 
 History history;
-int plant = 0;  // the chosen preset in plants.h
+int plant = 0;  // the chosen preset in plants.h, or CUSTOM_PLANT
+const int CUSTOM_PLANT = PLANT_COUNT;
+Plant customPlant = {"Custom", PLANTS[0].start, PLANTS[0].stop};
 bool oledOk = false;
 String address;             // the IP address of the dashboard
 bool ownNetwork = false;    // true when the ESP32 made its own Wi-Fi network
@@ -68,12 +70,16 @@ void setupRelay() {
   digitalWrite(PIN_RELAY, relayLevel(false));
 }
 
+const Plant &plantAt(int number) {
+  return number == CUSTOM_PLANT ? customPlant : PLANTS[number];
+}
+
 // Applies the pump rules, then sets the relay to match.
 void updatePump() {
   static bool wasOn = false;
   // Without the DHT11, fall back to the start point for normal weather.
-  pump.startPercent = climateOk ? startPercentFor(PLANTS[plant], temperature, humidity) : PLANTS[plant].start;
-  pump.stopPercent = PLANTS[plant].stop;
+  pump.startPercent = climateOk ? startPercentFor(plantAt(plant), temperature, humidity) : plantAt(plant).start;
+  pump.stopPercent = plantAt(plant).stop;
   pump.update(soilOk, soilPercent, millis());
   digitalWrite(PIN_RELAY, relayLevel(pump.on));
   if (pump.on != wasOn) Serial.printf("Pump %s %s\n", pump.on ? "ON" : "OFF", pump.stopReason);
@@ -278,7 +284,7 @@ void setupWifi() {
 }
 
 void sendStatus() {
-  char soil[8] = "null", temp[12] = "null", hum[12] = "null", json[420];
+  char soil[8] = "null", temp[12] = "null", hum[12] = "null", json[500];
   if (soilOk) snprintf(soil, sizeof soil, "%d", soilPercent);
   if (climateOk) {
     snprintf(temp, sizeof temp, "%.1f", temperature);
@@ -288,11 +294,12 @@ void sendStatus() {
            "{\"soil\":%s,\"soilMv\":%d,\"temperature\":%s,\"humidity\":%s,"
            "\"pump\":%s,\"automatic\":%s,\"stopReason\":\"%s\","
            "\"startPercent\":%d,\"stopPercent\":%d,\"maxSeconds\":%d,\"waitSeconds\":%d,"
-           "\"restSeconds\":%d,\"demo\":%s,\"plant\":%d}",
+           "\"restSeconds\":%d,\"demo\":%s,\"plant\":%d,\"plantStart\":%d,\"plantStop\":%d}",
            soil, soilMv, temp, hum, pump.on ? "true" : "false",
            pump.automatic ? "true" : "false", pump.stopReason,
            pump.startPercent, pump.stopPercent, PUMP_MAX_SECONDS,
-           pump.waitSeconds(millis()), (int)(pump.restMs / 1000), demo ? "true" : "false", plant);
+           pump.waitSeconds(millis()), (int)(pump.restMs / 1000), demo ? "true" : "false",
+           plant, plantAt(plant).start, plantAt(plant).stop);
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
 }
@@ -374,27 +381,50 @@ void sendHistory() {
 // The list of presets, for the dashboard buttons.
 void sendPlants() {
   String json = "[";
-  for (int i = 0; i < PLANT_COUNT; i++) {
+  for (int i = 0; i <= CUSTOM_PLANT; i++) {
     if (i) json += ',';
-    json += String("{\"name\":\"") + PLANTS[i].name + "\",\"start\":" + PLANTS[i].start + ",\"stop\":" + PLANTS[i].stop + "}";
+    json += String("{\"name\":\"") + plantAt(i).name + "\"}";
   }
   server.send(200, "application/json", json + "]");
 }
 
 void handlePlant() {
   float number;
-  if (!readNumber("plant", 0, PLANT_COUNT - 1, number)) return;
+  if (!readNumber("plant", 0, CUSTOM_PLANT, number)) return;
   plant = (int)number;
-  settings.putString("plant", PLANTS[plant].name);
+  settings.putString("plant", plantAt(plant).name);
+  updatePump();
+  sendStatus();
+}
+
+// Sets the levels of the custom plant and switches to it.
+void handleLevels() {
+  float start, stop;
+  if (!readNumber("start", 5, 95, start) || !readNumber("stop", 10, 100, stop)) return;
+  if (!levelsValid((int)start, (int)stop)) {
+    server.send(400, "text/plain", "stop must be at least 5 above start");
+    return;
+  }
+  customPlant.start = (int)start;
+  customPlant.stop = (int)stop;
+  plant = CUSTOM_PLANT;
+  settings.putInt("customStart", customPlant.start);
+  settings.putInt("customStop", customPlant.stop);
+  settings.putString("plant", customPlant.name);
   updatePump();
   sendStatus();
 }
 
 // The name is saved, not the number, so the list in plants.h can be reordered.
 void loadPlant() {
+  int start = settings.getInt("customStart", 0), stop = settings.getInt("customStop", 0);
+  if (levelsValid(start, stop)) {
+    customPlant.start = start;
+    customPlant.stop = stop;
+  }
   String name = settings.getString("plant", "");
-  for (int i = 0; i < PLANT_COUNT; i++) {
-    if (name == PLANTS[i].name) plant = i;
+  for (int i = 0; i <= CUSTOM_PLANT; i++) {
+    if (name == plantAt(i).name) plant = i;
   }
 }
 
@@ -436,6 +466,7 @@ void setupServer() {
   server.on("/api/history", HTTP_GET, sendHistory);
   server.on("/api/plants", HTTP_GET, sendPlants);
   server.on("/api/plant", HTTP_POST, handlePlant);
+  server.on("/api/levels", HTTP_POST, handleLevels);
   server.on("/api/delay", HTTP_POST, handleDelay);
   server.onNotFound([] { server.send(404, "text/plain", "Not found"); });
   server.begin();

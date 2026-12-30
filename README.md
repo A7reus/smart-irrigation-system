@@ -146,13 +146,14 @@ The QR code shows for 20 seconds after startup. Press the **BOOT** button to see
 | Control | What it does |
 |---|---|
 | Plant | Chooses the moisture levels at which watering starts and stops |
+| Start and stop watering at | Sets your own levels, which switches the plant to **Custom** |
 | Pump button | Turns the pump on or off, and turns automatic watering off |
 | Automatic watering | Lets the ESP32 run the pump |
 | Delay between automatic runs | Waiting time after each automatic run, 0 to 3600 seconds |
 | History | Graphs of the last hour. Drag across them to read values |
 | Set readings by hand | Demo mode. The sliders replace the sensors, and the pump reacts for real |
 
-The plant, the delay and automatic watering are remembered after a restart. The graphs and demo mode are not.
+The plant, your custom levels, the delay and automatic watering are remembered after a restart. The graphs and demo mode are not.
 
 ### Demo without waiting for dry soil
 
@@ -174,6 +175,9 @@ Each plant has a start and a stop level for soil moisture:
 | Maize | 45% | 90% |
 | Rice | 80% | 95% |
 | Cactus | 15% | 40% |
+| Custom | set on the dashboard | set on the dashboard |
+
+Custom levels can start from 5% to 95%. The stop level must be at least 5 points higher, up to 100%.
 
 The weather then moves the start level:
 
@@ -181,7 +185,7 @@ The weather then moves the start level:
 start = plant start + (temperature - 25) x 1.0 + (60 - humidity) x 0.2
 ```
 
-The shift is limited to +15 and -10 points. The pump starts at or below this level. It stops at the plant's stop level, after 60 seconds, or if the soil sensor loses its signal. If the DHT11 fails, the plant's own start level is used.
+The shift is limited to +15 and -10 points, and the result always stays at least 5 points below the stop level. This applies to custom levels too. The pump starts at or below this level. It stops at the plant's stop level, after 60 seconds, or if the soil sensor loses its signal. If the DHT11 fails, the plant's own start level is used.
 
 **Where the numbers come from:** the start levels of the five crops are based on the soil water depletion fractions in [FAO Irrigation and Drainage Paper 56, Table 22](https://www.fao.org/4/x0490e/x0490e0e.htm). The paper also says that crops need water sooner in hot, dry weather. The exact weather formula, all the stop levels, and the General and Cactus levels are estimates.
 

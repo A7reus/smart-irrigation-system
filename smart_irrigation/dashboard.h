@@ -70,6 +70,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .swatch { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; background: var(--ink2); opacity: .3; }
 .demo .reading::after { content: " (manual)"; }
 label { display: flex; justify-content: space-between; margin-top: 16px; }
+label.plain { margin: 0; }
+.row + .row, #plantHelp { margin-top: 10px; }
 input[type="range"] { width: 100%; height: 28px; margin: 4px 0 0; accent-color: var(--water); }
 input[type="number"] { width: 88px; min-height: 40px; padding: 0 10px; font: inherit; color: var(--ink); background: var(--page); border: 1px solid #858585; border-radius: 8px; }
 input:focus-visible { outline: 3px solid var(--water); outline-offset: 2px; }
@@ -96,9 +98,11 @@ input:disabled { opacity: .5; }
   </section>
 
   <section>
-    <h2 id="plantLabel">Plant</h2>
+    <h2 id="plantLabel">Plant and moisture levels</h2>
     <fieldset id="plants" aria-labelledby="plantLabel"></fieldset>
-    <p class="muted" id="plantHelp"></p>
+    <div class="row"><label class="plain" for="start">Start watering at (%)</label><input type="number" id="start" min="5" max="95" step="1" inputmode="numeric" aria-describedby="plantHelp" disabled></div>
+    <div class="row"><label class="plain" for="stop">Stop watering at (%)</label><input type="number" id="stop" min="10" max="100" step="1" inputmode="numeric" aria-describedby="plantHelp" disabled></div>
+    <p class="muted" id="plantHelp" role="status"></p>
   </section>
 
   <div class="pair">
@@ -170,12 +174,15 @@ function show(s) {
   $('startText').textContent = 'Watering starts at ' + s.startPercent + '%';
   $('stopText').textContent = 'Stops at ' + s.stopPercent + '%';
 
-  const plant = plants[s.plant];
   for (const input of $('plants').querySelectorAll('input')) {
     input.checked = +input.value === s.plant;
     input.disabled = false;
   }
-  $('plantHelp').textContent = plant.name + ' in normal weather: water at ' + plant.start + '%, stop at ' + plant.stop + '%.';
+  for (const [id, value] of [['start', s.plantStart], ['stop', s.plantStop]]) {
+    $(id).disabled = false;
+    if (!editing.has(id)) $(id).value = value;
+  }
+  showLevelsHelp();
 
   $('temperature').textContent = s.temperature === null ? '--' : s.temperature.toFixed(1) + ' °C';
   $('humidity').textContent = s.humidity === null ? '--' : s.humidity + '%';
@@ -215,6 +222,19 @@ function lost() {
   for (const control of document.querySelectorAll('button, input')) control.disabled = true;
 }
 
+function levelsValid() {
+  const start = $('start'), stop = $('stop');
+  return start.value !== '' && stop.value !== '' && start.checkValidity() && stop.checkValidity() && +stop.value >= +start.value + 5;
+}
+
+function showLevelsHelp() {
+  const wrong = editing.has('start') && !levelsValid();
+  $('plantHelp').classList.toggle('bad', wrong);
+  $('plantHelp').textContent = wrong
+    ? 'Not saved. Start must be 5 to 95, and stop at least 5 higher, up to 100.'
+    : 'For normal weather. With the current weather, watering starts at ' + state.startPercent + '%. Changing a level switches to Custom.';
+}
+
 async function call(path, options) {
   const id = ++request;  // answers to older requests are ignored
   const abort = new AbortController();
@@ -249,6 +269,18 @@ $('demo').onclick = () => sendDemo(!state.demo);
 for (const [id] of sliders) {
   $(id).oninput = () => { editing.add(id); showSliderValues(); };
   $(id).onchange = () => { editing.delete(id); sendDemo(true); };
+}
+// The two levels are sent together, and only once they make sense as a pair.
+for (const id of ['start', 'stop']) {
+  $(id).oninput = () => { editing.add('start'); editing.add('stop'); };
+  $(id).onchange = () => {
+    if (levelsValid()) {
+      editing.delete('start');
+      editing.delete('stop');
+      send('/api/levels', { start: $('start').value, stop: $('stop').value });
+    }
+    showLevelsHelp();
+  };
 }
 $('delay').oninput = () => editing.add('delay');
 $('delay').onchange = () => {
@@ -357,7 +389,11 @@ async function loadPlants() {
   for (const [i, p] of list.entries()) {
     const label = document.createElement('label'), input = document.createElement('input'), name = document.createElement('span');
     Object.assign(input, { type: 'radio', name: 'plant', value: i, disabled: true });
-    input.onchange = () => send('/api/plant', { plant: i });
+    input.onchange = () => {
+      editing.delete('start');
+      editing.delete('stop');
+      send('/api/plant', { plant: i });
+    };
     name.textContent = p.name;
     label.append(input, name);
     $('plants').append(label);

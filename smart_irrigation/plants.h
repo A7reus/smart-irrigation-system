@@ -1,6 +1,7 @@
 #pragma once
 
-// Plant presets for the dashboard. To add a plant, add a line.
+// Plant presets for the dashboard. To add a plant, add a line. The dashboard also has a
+// "Custom" plant, whose levels are set there.
 //
 // start: water at or below this soil moisture (%), in normal weather
 // stop:  stop watering at or above this soil moisture (%)
@@ -26,9 +27,10 @@ constexpr Plant PLANTS[] = {
 };
 constexpr int PLANT_COUNT = sizeof(PLANTS) / sizeof(PLANTS[0]);
 
+constexpr bool levelsValid(int start, int stop) {
+  return start >= 5 && start + 5 <= stop && stop <= 100;
+}
 constexpr bool plantsValid(int i = 0) {
-  return i == PLANT_COUNT
-         || (PLANTS[i].start >= 5 && PLANTS[i].start + 5 <= PLANTS[i].stop && PLANTS[i].stop <= 100
-             && plantsValid(i + 1));
+  return i == PLANT_COUNT || (levelsValid(PLANTS[i].start, PLANTS[i].stop) && plantsValid(i + 1));
 }
 static_assert(plantsValid(), "plants.h: start must be 5 or more, and stop at least 5 above it");
