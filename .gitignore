@@ -1,0 +1,4 @@
+# Real Wi-Fi password. Copy wifi_secrets.example.h to create it.
+smart_irrigation/wifi_secrets.h
+
+build/
